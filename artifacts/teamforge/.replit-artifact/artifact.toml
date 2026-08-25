@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "TeamForge"
+description = "A polished team formation workspace that turns a project idea into clear roles, deterministic candidate matches, and a complete project team."
+version = "1.0.0"
+id = "artifacts/teamforge"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 24459
+
+[services.development]
+run = "pnpm --filter @workspace/teamforge run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/teamforge", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/teamforge/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "24459"
+BASE_PATH = "/"

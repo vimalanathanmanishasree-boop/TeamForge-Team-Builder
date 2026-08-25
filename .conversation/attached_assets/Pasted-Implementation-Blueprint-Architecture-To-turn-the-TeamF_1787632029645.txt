@@ -1,0 +1,222 @@
+Implementation Blueprint & Architecture
+To turn the TeamForge UI/UX Design and Master MVP Blueprint into a production-ready client application within your 4.5-hour time budget, build the entire core workflow client-side in React (Vite + Tailwind CSS).
+Using client-side state for the matching engine guarantees zero-latency updates for coverage calculations, avoids backend overhead during the hackathon, and makes offline/fallback logic instant.
+Key Data Structures & Scoring Engine Logic
+1. Seeded Student Dataset (src/data/students.json)
+Create 25–30 diverse, demo-optimized student profiles. Make sure at least 3–4 profiles align directly with your primary demo prompt (AI Study Assistant).
+JSON
+[
+  {
+    "id": "stu_01",
+    "name": "Ananya Sharma",
+    "avatar": "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150",
+    "primaryRole": "Frontend Developer",
+    "skills": ["React", "JavaScript", "Tailwind CSS", "Figma"],
+    "interests": ["EdTech", "AI Tools", "Web Design"],
+    "availability": "Evenings & Weekends",
+    "experienceLevel": "Intermediate",
+    "experienceSummary": "2 hackathons, built 3 college club web apps",
+    "preferredRoles": ["Frontend Developer", "UI/UX Designer"]
+  },
+  {
+    "id": "stu_02",
+    "name": "Marcus Chen",
+    "avatar": "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150",
+    "primaryRole": "AI/ML Engineer",
+    "skills": ["Python", "PyTorch", "Machine Learning", "FastAPI"],
+    "interests": ["EdTech", "NLP", "LLM Applications"],
+    "availability": "15 hrs/week",
+    "experienceLevel": "Advanced",
+    "experienceSummary": "Undergrad ML researcher, 4 hackathon wins",
+    "preferredRoles": ["AI/ML Engineer", "Data Scientist"]
+  }
+]
+2. Deterministic Matching Engine (src/utils/matchingEngine.js)
+Per your specification, compute candidate match scores deterministically based on four weighted factors:
+Score=(0.50×Skill)+(0.20×Availability)+(0.15×Experience)+(0.15×Interest)
+JavaScript
+/**
+ * Computes deterministic candidate match score against project requirements.
+ */
+export function calculateMatchScore(candidate, projectRequirements) {
+  const { skills: reqSkills = [], projectType = "" } = projectRequirements;
+
+  // 1. Skill Match (50%)
+  const matchedSkills = candidate.skills.filter(skill =>
+    reqSkills.some(req => req.toLowerCase() === skill.toLowerCase())
+  );
+  const skillScore = reqSkills.length > 0 ? (matchedSkills.length / reqSkills.length) * 100 : 0;
+
+  // 2. Availability Score (20%)
+  const isHighAvailability = candidate.availability.toLowerCase().includes("evenings") || 
+                             candidate.availability.toLowerCase().includes("weekends") ||
+                             candidate.availability.includes("15+");
+  const availabilityScore = isHighAvailability ? 100 : 60;
+
+  // 3. Experience Score (15%)
+  const expMap = { "Beginner": 50, "Intermediate": 75, "Advanced": 100 };
+  const experienceScore = expMap[candidate.experienceLevel] || 60;
+
+  // 4. Interest Alignment (15%)
+  const interestMatch = candidate.interests.some(interest =>
+    projectType.toLowerCase().includes(interest.toLowerCase()) ||
+    interest.toLowerCase().includes(projectType.toLowerCase())
+  );
+  const interestScore = interestMatch ? 100 : 40;
+
+  // Weighted total (0 to 100)
+  const totalScore = Math.round(
+    (skillScore * 0.50) +
+    (availabilityScore * 0.20) +
+    (experienceScore * 0.15) +
+    (interestScore * 0.15)
+  );
+
+  return {
+    totalScore,
+    matchedSkills,
+    breakdown: { skillScore, availabilityScore, experienceScore, interestScore }
+  };
+}
+3. Live Gap Detection & Next-Candidate Logic (src/utils/coverageEngine.js)
+JavaScript
+/**
+ * Calculates team coverage and identifies missing roles.
+ */
+export function calculateTeamCoverage(requiredRoles = [], teamMembers = []) {
+  const coveredRoles = new Set();
+
+  teamMembers.forEach(member => {
+    member.preferredRoles.forEach(role => coveredRoles.add(role));
+    if (member.primaryRole) coveredRoles.add(member.primaryRole);
+  });
+
+  const missingRoles = requiredRoles.filter(role => !coveredRoles.has(role));
+  const coveragePercentage = Math.round(
+    ((requiredRoles.length - missingRoles.length) / requiredRoles.length) * 100
+  );
+
+  return {
+    coveragePercentage: isNaN(coveragePercentage) ? 0 : coveragePercentage,
+    missingRoles,
+    primaryGap: missingRoles[0] || null,
+    isComplete: missingRoles.length === 0
+  };
+}
+AI Service with Robust Fallback (src/services/aiService.js)
+Implement real Google Gemini API calls for project extraction and match explanations, backed by standard fallback presets so the application never breaks during a judge demo.
+JavaScript
+import { GoogleGenAI } from '@google/genai';
+
+// Presets for Level 3 Fallback
+const PRESET_PROJECTS = {
+  "ai study assistant": {
+    projectType: "EdTech AI",
+    roles: ["AI/ML Engineer", "Frontend Developer", "Backend Developer", "UI/UX Designer"],
+    skills: ["Python", "Machine Learning", "React", "Node.js", "Figma", "APIs"]
+  },
+  "campus emergency": {
+    projectType: "Safety & Campus App",
+    roles: ["Mobile Developer", "Backend Developer", "UI/UX Designer"],
+    skills: ["React Native", "Node.js", "Maps API", "Firebase", "UI/UX"]
+  },
+  "sustainable campus": {
+    projectType: "Sustainability Platform",
+    roles: ["Full Stack Developer", "Data Analyst", "Product Manager"],
+    skills: ["React", "Python", "Data Visualization", "SQL"]
+  }
+};
+
+/**
+ * Extracts structured roles and skills from natural-language descriptions.
+ */
+export async function analyzeProjectDescription(description) {
+  try {
+    const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
+    if (!apiKey) throw new Error("Missing Gemini API Key");
+
+    const ai = new GoogleGenAI({ apiKey });
+    const response = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: `Extract project capabilities for this description: "${description}". 
+      Return JSON ONLY with keys "projectType" (string), "roles" (array of 3-5 standard tech roles), and "skills" (array of 4-7 technical skills).`,
+      config: { responseMimeType: "application/json" }
+    });
+
+    return JSON.parse(response.text);
+  } catch (error) {
+    console.warn("AI API unavailable or failed. Falling back to rule-based engine.", error);
+
+    // Fallback Level 2 & 3: Match preset or return generic extraction
+    const lowercaseDesc = description.toLowerCase();
+    for (const [key, preset] of Object.entries(PRESET_PROJECTS)) {
+      if (lowercaseDesc.includes(key)) return preset;
+    }
+
+    return PRESET_PROJECTS["ai study assistant"]; // Default Level 3 demo preset
+  }
+}
+
+/**
+ * Generates natural language match reasons for candidate cards.
+ */
+export async function generateMatchExplanation(candidate, requirement) {
+  try {
+    const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
+    if (!apiKey) throw new Error("Missing API Key");
+
+    const ai = new GoogleGenAI({ apiKey });
+    const prompt = `In 1 short sentence, explain why ${candidate.name} (${candidate.primaryRole}, skills: ${candidate.skills.join(", ")}) fits a project needing ${requirement.projectType}.`;
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: prompt
+    });
+
+    return response.text.trim();
+  } catch {
+    // Fallback explanation
+    return `${candidate.name} has strong ${candidate.skills.slice(0, 2).join(" & ")} experience and fits the ${candidate.primaryRole} role.`;
+  }
+}
+UI Screen Hierarchy & Component Map
+Keep component wiring clean and focused strictly on the core flow:
+App.jsx (Global State: projectData, teamMembers, activeScreen)
+ ├── Header.jsx (Logo, 100% Demo Workflow Reset Button)
+ ├── ProjectInputScreen.jsx (Landing state, sample prompt chips, "Forge My Team →")
+ └── WorkspaceScreen.jsx (Split Layout)
+      ├── Left Panel: Requirements & Recommendation Feed
+      │    ├── ProjectSummaryCard.jsx (Extracted roles & skills chips)
+      │    ├── GapAlertBanner.jsx (Displays "Your biggest gap: UI/UX")
+      │    └── CandidateList.jsx 
+      │         └── CandidateCard.jsx (Role, Skills, Availability, AI Explanation, "+ Add to Team")
+      └── Right Panel: Live Team Builder Panel
+           ├── CoverageMeter.jsx (Visual bar chart, 0% to 100%)
+           ├── TeamMemberList.jsx (Current team with "Remove" action)
+           └── RecommendedCandidateWidget.jsx (Smart prompt for next-best match)
+Step-by-Step Execution Plan for Replit
+To deliver this under 4.5 hours, proceed sequentially through these implementation milestones:
+1
+Initialize Frontend Structure & Seed Dataset
+Phase 1 • 30 mins
+Set up standard Tailwind CSS and Lucide React icons in Replit. Create src/data/students.json with 25 realistic college candidates structured specifically to cover all demo roles.
+
+2
+Build Deterministic Engine & Local Workflow
+Phase 2 • 45 mins
+Implement calculateMatchScore and calculateTeamCoverage in src/utils/. Wire full screen-state switching (Landing → Results → Team Builder) using local fallback data first to ensure all interactions function seamlessly.
+
+3
+Integrate Gemini AI & Robust Fallbacks
+Phase 3 • 45 mins
+Connect aiService.js to Google Gemini (gemini-2.5-flash). Verify that API errors fall back cleanly to local presets without causing UI exceptions or broken screens.
+
+4
+Visual Polish matching Stitch UX Guidelines
+Phase 4 • 60 mins
+Apply high-contrast Tailwind styling, smooth CSS progress transitions on the coverage meter (CoverageMeter.jsx), crisp skill chips, and badge highlights for match reasons.
+
+5
+90-Second Demo Dry Run & Edge Case Checks
+Phase 5 • 30 mins
+Dry-run the exact demo path: Enter "AI Study Assistant", observe extracted skills, add candidate, remove UI/UX, verify gap alert updates immediately, add recommended candidate, and confirm 100% completion screen.
